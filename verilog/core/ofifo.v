@@ -25,6 +25,7 @@ module ofifo (clk, in, out, rd, wr, o_full, reset, o_ready, o_valid);
   assign o_full  = |full;
   assign o_valid = ~(|empty);
 
+  generate
   for (i=0; i<col ; i=i+1) begin : col_num
       fifo_depth64 #(.bw(bw)) fifo_instance (
 	      .rd_clk(clk),
@@ -37,6 +38,7 @@ module ofifo (clk, in, out, rd, wr, o_full, reset, o_ready, o_valid);
 	      .out(out[(i+1)*bw-1 : i*bw]),
         .reset(reset));
   end
+  endgenerate
 
 
   always @ (posedge clk) begin
