@@ -1,0 +1,4 @@
+#requant config, 14 bits: [13]q2b [12:8]S [7:0]M#
+#PLACEHOLDER (not from the model): ratio = 15/63 = 0.23809524, M = 244, S = 10, M/2^S = 0.23828125#
+#................#
+00101011110100

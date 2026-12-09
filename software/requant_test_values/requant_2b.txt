@@ -1,0 +1,4 @@
+#requant config, 14 bits: [13]q2b [12:8]S [7:0]M#
+#TEST VALUE for the random 2-bit layer: ratio 3/80, M = 154, S = 12, M/2^S = 0.03759766, q2b = 1#
+#................#
+10110010011010
