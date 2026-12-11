@@ -1,9 +1,10 @@
 """Stimulus and golden-output generator (differential video frames).
 
-Reads the four provided 8-bit frames X0..X3 and the baseline layer weights, and writes
-the files the differential testbench (verilog/testbenches/core_differential_tb.v) consumes:
+Reads the four provided 8-bit frames X0.txt..X3.txt and the weights
+weight_kij0.txt..weight_kij8.txt from this folder, and writes the files the
+testbench (../verilog/core_tb.v) consumes, also into this folder:
 
-  x0_hi.txt x0_lo.txt   X0 split into unsigned 4-bit nibbles
+  x0_high.txt x0_low.txt   X0 split into unsigned 4-bit nibbles
   dx1.txt dx2.txt dx3.txt   dXi = Xi - X0, saturated to signed 4 bits [-8, 7]
   y0.txt                golden Y0 = 16*(W*X0_high) + (W*X0_low)
   y1.txt y2.txt y3.txt  golden Yi = Y0 + W*dXi  (raw convolution, no ReLU)
@@ -23,7 +24,10 @@ one line per output pixel.
 Delta generation is done here, i.e. by the host; the hardware never sees Xi.
 
 Usage
-  python gen_differential.py [--inputs <dir with X0.txt..X3.txt>] [--out <dir>]
+  python gen_differential.py                       # regenerate everything in this folder
+  python gen_differential.py --weights-from <weight.txt>
+        first split a 72-line weight.txt (as written by the training notebook)
+        into weight_kij0.txt..weight_kij8.txt
   python gen_differential.py --synthetic <dir>     # write made-up test frames, then exit
 
 Pure standard library, no numpy needed.
@@ -57,11 +61,31 @@ def data_lines(path):
         return [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
 
 
-def read_weights(path):
-    """weight.txt -> W[kij][oc][ic], signed 4-bit."""
-    lines = data_lines(path)
+def split_weights(src, out_dir):
+    """72-line weight.txt -> weight_kij0.txt..weight_kij8.txt (8 lines each)."""
+    lines = data_lines(src)
     if len(lines) != LEN_KIJ * COLS:
-        sys.exit(f"{path}: {len(lines)} data lines, expected {LEN_KIJ * COLS}")
+        sys.exit(f"{src}: {len(lines)} data lines, expected {LEN_KIJ * COLS}")
+    for kij in range(LEN_KIJ):
+        with open(os.path.join(out_dir, f"weight_kij{kij}.txt"), "w") as f:
+            f.write(f"#kij{kij}col0row7[msb-lsb],kij{kij}col0row6[msb-lsb],....,kij{kij}col0row0[msb-lsb]#\n")
+            f.write(f"#kij{kij}col1row7[msb-lsb],kij{kij}col1row6[msb-lsb],....,kij{kij}col1row0[msb-lsb]#\n")
+            f.write("#................#\n")
+            f.write("\n".join(lines[kij * COLS:(kij + 1) * COLS]) + "\n")
+    print(f"wrote weight_kij0..{LEN_KIJ - 1}.txt from {src}")
+
+
+def read_weights(w_dir):
+    """weight_kij0..8.txt -> W[kij][oc][ic], signed 4-bit."""
+    lines = []
+    for kij in range(LEN_KIJ):
+        path = os.path.join(w_dir, f"weight_kij{kij}.txt")
+        if not os.path.exists(path):
+            sys.exit(f"missing {path}")
+        part = data_lines(path)
+        if len(part) != COLS:
+            sys.exit(f"{path}: {len(part)} data lines, expected {COLS}")
+        lines += part
     W = [[[0] * ROWS for _ in range(COLS)] for _ in range(LEN_KIJ)]
     for idx, ln in enumerate(lines):
         kij, oc = divmod(idx, COLS)
@@ -154,8 +178,9 @@ def write_synthetic(out_dir, dim=16, seed=284):
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--inputs", default=os.path.join(here, "inputs"), help="directory holding X0.txt..X3.txt")
-    ap.add_argument("--weights", default=os.path.join(here, "..", "weight.txt"))
+    ap.add_argument("--inputs", default=here, help="directory holding X0.txt..X3.txt")
+    ap.add_argument("--weights", default=here, help="directory holding weight_kij0.txt..weight_kij8.txt")
+    ap.add_argument("--weights-from", metavar="FILE", help="split this 72-line weight.txt into the weight_kij files first")
     ap.add_argument("--out", default=here, help="directory for the generated files")
     ap.add_argument("--pad", type=int, choices=(0, 1), default=1, help="zero padding of the 3x3 conv (default 1)")
     ap.add_argument("--synthetic", metavar="DIR", help="write made-up X0..X3 into DIR and exit")
@@ -164,6 +189,9 @@ def main():
     if args.synthetic:
         write_synthetic(args.synthetic)
         return
+
+    if args.weights_from:
+        split_weights(args.weights_from, args.weights)
 
     raw_frames = []
     for i in range(4):
@@ -187,8 +215,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     x0_hi = [[v >> 4 for v in px] for px in X[0]]
     x0_lo = [[v & 0xF for v in px] for px in X[0]]
-    write_act(os.path.join(args.out, "x0_hi.txt"), x0_hi, "X0 high nibble (unsigned)")
-    write_act(os.path.join(args.out, "x0_lo.txt"), x0_lo, "X0 low nibble (unsigned)")
+    write_act(os.path.join(args.out, "x0_high.txt"), x0_hi, "X0 high nibble (unsigned)")
+    write_act(os.path.join(args.out, "x0_low.txt"), x0_lo, "X0 low nibble (unsigned)")
 
     y_hi, y_lo = conv(W, x0_hi), conv(W, x0_lo)
     Y0 = [[16 * y_hi[o][c] + y_lo[o][c] for c in range(COLS)] for o in range(LEN_ONIJ)]
@@ -219,7 +247,7 @@ def main():
         sqnr = f"{10 * math.log10(sig / noise):8.2f}" if noise else "   exact"
         sat = f"{nsat} / {n_act} ({100 * nsat / n_act:.2f}%)"
         print(f"Y{i}      {sat:>20}  {max(abs(e) for e in errs):9d}   {mse:8.3f}   {sqnr}")
-    print(f"\nwrote x0_hi, x0_lo, dx1..3, y0..3 (.txt) to {os.path.abspath(args.out)}")
+    print(f"\nwrote x0_high, x0_low, dx1..3, y0..3 (.txt) to {os.path.abspath(args.out)}")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,13 @@
-// core_differential_tb.v -- self-checking testbench for verilog/core_differential/core.v
-// Differential input processing for video frames (steps 1-3).
+// core_tb.v -- self-checking testbench for the differential-frame core (core.v)
+// Differential input processing for video frames.
 //
-// Stimulus / golden files come from software/differential/gen_differential.py:
-//   x0_hi.txt x0_lo.txt dx1.txt dx2.txt dx3.txt   (32b lines, row7 first)
+// Run from ../sim (iveri filelist, irun). All files are opened by name there:
+//   weight_kij0.txt .. weight_kij8.txt            (32b lines, row7 first, 8 lines each)
+//   x0_high.txt x0_low.txt dx1.txt dx2.txt dx3.txt (32b lines, row7 first)
 //   y0.txt y1.txt y2.txt y3.txt                   (160b lines, col7 first, 20b signed)
-// plus the baseline weight.txt. Defaults assume the simulation runs from verilog/:
-//   +DIR=<dir with those files>   default ../software/differential
-//   +WGT=<weight file>                 default ../software/weight.txt
+// The stimulus and golden files are written by ../sim/gen_differential.py; the
+// deltas dXi = Xi - X0 are computed there (host side), not in RTL.
+// +DIR=<dir> reads the files from another directory.
 //
 // Frame size: the provided frames are 8 x 16 x 16; with zero padding 1 the
 // array sees an 18x18 input (len_nij = 324) and produces a 16x16 output
@@ -37,7 +38,7 @@
 //   * the PE weight registers never change during the five passes of a kij
 `timescale 1ns/1ps
 
-module core_differential_tb;
+module core_tb;
 
 parameter bw       = 4;
 parameter psum_bw  = 16;
@@ -139,7 +140,7 @@ integer t, i, j, n, r, c, kij, o, s, f, v, b, blen, region, first;
 reg [bw*row-1:0] word;
 reg signed [acc_bw-1:0] got;
 reg signed [bw-1:0] nib;
-reg [8*256-1:0] dir, wgt_file, fname;
+reg [8*256-1:0] dir, fname;
 
 always @(posedge clk) cyc = cyc + 1;
 
@@ -186,7 +187,7 @@ begin
     fd = $fopen(name, "r");
     if (fd == 0) begin
         $display("FATAL: cannot open %0s", name);
-        $display("       generate the stimulus files with software/differential/gen_differential.py, or pass +DIR=");
+        $display("       run from the sim folder, or pass +DIR=<dir with the text files>");
         $finish;
     end
     while (!$feof(fd) && nlines < 1024) begin
@@ -207,11 +208,13 @@ endtask
 
 task load_files;
 begin
-    if (!$value$plusargs("DIR=%s", dir))      dir      = "../software/differential";
-    if (!$value$plusargs("WGT=%s", wgt_file)) wgt_file = "../software/weight.txt";
+    if (!$value$plusargs("DIR=%s", dir)) dir = ".";
 
-    read_bin_file(wgt_file, len_kij*col);
-    for (n = 0; n < len_kij*col; n = n + 1) wgt_word[n] = file_buf[n][bw*row-1:0];
+    for (kij = 0; kij < len_kij; kij = kij + 1) begin
+        $sformat(fname, "%0s/weight_kij%0d.txt", dir, kij);
+        read_bin_file(fname, col);
+        for (n = 0; n < col; n = n + 1) wgt_word[kij*col + n] = file_buf[n][bw*row-1:0];
+    end
     for (kij = 0; kij < len_kij; kij = kij + 1)
         for (c = 0; c < col; c = c + 1)
             for (r = 0; r < row; r = r + 1)
@@ -219,8 +222,8 @@ begin
 
     for (s = 0; s < n_set; s = s + 1) begin
         case (s)
-            0: $sformat(fname, "%0s/x0_hi.txt", dir);
-            1: $sformat(fname, "%0s/x0_lo.txt", dir);
+            0: $sformat(fname, "%0s/x0_high.txt", dir);
+            1: $sformat(fname, "%0s/x0_low.txt", dir);
             default: $sformat(fname, "%0s/dx%0d.txt", dir, s - 1);
         endcase
         read_bin_file(fname, len_nij);
@@ -421,8 +424,8 @@ initial begin
     s = 0; kij = 0;
 
 `ifdef DUMP
-    $dumpfile("core_differential_tb.vcd");
-    $dumpvars(0, core_differential_tb);
+    $dumpfile("core_tb.vcd");
+    $dumpvars(0, core_tb);
 `endif
 
     if (n_set*len_nij > W_BASE) begin
@@ -590,9 +593,10 @@ initial begin
              ((conv_cycles - diff_cycles)*1000/conv_cycles) % 10);
     if (errors == 0) begin
         $display("############ No error detected ##############");
-        $display("core_differential_tb PASSED  (%0d checks)", checks);
+        $display("Data matched: hardware Y0, Y1, Y2, Y3 equal y0.txt .. y3.txt exactly");
+        $display("core_tb PASSED  (%0d checks)", checks);
     end else
-        $display("core_differential_tb FAILED  (%0d errors / %0d checks)", errors, checks);
+        $display("core_tb FAILED  (%0d errors / %0d checks)", errors, checks);
     $display("==================================================");
 
     repeat (10) tick;
@@ -601,7 +605,7 @@ end
 
 initial begin
     #100_000_000;
-    $display("core_differential_tb TIMEOUT");
+    $display("core_tb TIMEOUT");
     $finish;
 end
 
