@@ -1,0 +1,25 @@
+#requant sweep: one 14-bit config word per line, [13]q2b [12:8]S [7:0]M#
+#each config is loaded with rq_cfg and applied to the 16 outputs left in PMEM#
+#................#
+#identity: q = min(x, 15): M = 1, S = 0, q2b = 0#
+00000000000001
+#largest gain: every nonzero output clamps: M = 255, S = 0, q2b = 0#
+00000011111111
+#largest shift: everything rounds to 0: M = 255, S = 31, q2b = 0#
+01111111111111
+#ratio 0.5: exercises round-half-up ties: M = 128, S = 8, q2b = 0#
+00100010000000
+#small ratio 0.09375: M = 3, S = 5, q2b = 0#
+00010100000011
+#ratio 0.0488: M = 200, S = 12, q2b = 0#
+00110011001000
+#ratio 0.0039: mostly 0, a few 1s: M = 255, S = 16, q2b = 0#
+01000011111111
+#the rand-4b test config: M = 205, S = 12, q2b = 0#
+00110011001101
+#2-bit identity: q = min(x, 3): M = 1, S = 0, q2b = 1#
+10000000000001
+#2-bit, ratio 0.0977: M = 100, S = 10, q2b = 1#
+10101001100100
+#the rand-2b test config: M = 154, S = 12, q2b = 1#
+10110010011010
